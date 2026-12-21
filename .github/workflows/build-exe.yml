@@ -1,0 +1,80 @@
+
+name: Build QuanLyBom EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build QuanLyBom
+        shell: pwsh
+        run: |
+          $seedArgs = @()
+
+          if (Test-Path "01_BOM_2027.xlsx") {
+            $seedArgs += @("--add-data", "01_BOM_2027.xlsx;.")
+          } else {
+            Write-Host "WARNING: BOM seed file not found"
+          }
+
+          pyinstaller --noconfirm --clean --onefile --windowed --name QuanLyBom --paths . @seedArgs --exclude-module tkinter ui\main_window.py
+
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Self test EXE
+        shell: pwsh
+        run: |
+          $env:QUANLYBOM_DATA = Join-Path $env:TEMP ("qlb_selftest_" + [guid]::NewGuid().ToString("N"))
+          $env:QT_QPA_PLATFORM = "offscreen"
+
+          & ".\dist\QuanLyBom.exe" --selftest
+
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "EXE selftest failed"
+            exit 1
+          }
+
+          $resultFile = Join-Path $env:QUANLYBOM_DATA "selftest.txt"
+
+          if (!(Test-Path $resultFile)) {
+            Write-Error "Selftest result file not found"
+            exit 1
+          }
+
+          Get-Content $resultFile
+
+          if (!(Select-String -Path $resultFile -Pattern "OK" -Quiet)) {
+            Write-Error "Selftest did not return OK"
+            exit 1
+          }
+
+          Write-Host "SELFTEST PASSED"
+
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuanLyBom-Windows
+          path: dist/QuanLyBom.exe
+          if-no-files-found: error
+          retention-days: 30
